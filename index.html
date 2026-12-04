@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" id="csp" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://huggingface.co https://*.huggingface.co https://*.hf.co data: blob:; worker-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打工人文件翻譯器（PDF / PPTX）</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1d2330;--mut:#667085;--ac:#2f6df6;--bd:#dfe3ea;--ok:#12805c;--warn:#fff4d6;--warnt:#7a5300}
+@media (prefers-color-scheme:dark){:root{--bg:#11141a;--card:#1a1f29;--tx:#e8ecf3;--mut:#98a2b3;--ac:#6b96ff;--bd:#2b3240;--ok:#4cc9a0;--warn:#3a2f10;--warnt:#ffd77a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif}
+main{max-width:780px;margin:0 auto;padding:clamp(16px,4vw,40px)}
+h1{font-size:clamp(1.3rem,4vw,1.8rem);margin:0 0 4px}
+.sub{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:clamp(14px,3vw,24px);margin-bottom:16px}
+.card h2{font-size:1rem;margin:0 0 12px}
+#drop{border:2px dashed var(--bd);border-radius:12px;padding:28px 12px;text-align:center;cursor:pointer;transition:.15s}
+#drop.on,#drop:hover{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 8%,transparent)}
+#fname{font-weight:600;word-break:break-all}
+.row{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}
+@media (max-width:520px){.row{grid-template-columns:1fr}.row #swap{justify-self:center}}
+label{display:block;font-size:.85rem;color:var(--mut);margin-bottom:4px}
+select{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+#swap{width:auto;padding:10px 14px;background:transparent;color:var(--ac);border:1px solid var(--bd)}
+.seg{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.seg label.opt{display:flex;margin:0;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--bd);border-radius:10px;cursor:pointer;color:var(--tx);font-size:1rem}
+.seg input{accent-color:var(--ac)}
+.hint{color:var(--mut);font-size:.85rem;margin-top:10px}
+button{font:inherit;border:0;border-radius:10px;padding:12px 20px;background:var(--ac);color:#fff;cursor:pointer;width:100%}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.ok{background:var(--ok);margin-top:12px}
+#warn{display:none;background:var(--warn);color:var(--warnt);border-radius:10px;padding:10px 14px;margin:14px 0 0;font-size:.92rem}
+.running #warn{display:block}
+.live{display:none;align-items:center;gap:10px;margin-top:14px}
+.running .live{display:flex}
+.spin{width:20px;height:20px;border:3px solid var(--bd);border-top-color:var(--ac);border-radius:50%;animation:rot .8s linear infinite;flex:none}
+@keyframes rot{to{transform:rotate(360deg)}}
+#timer{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--mut)}
+#stages{list-style:none;margin:12px 0 0;padding:0}
+#stages li{padding:4px 0;color:var(--mut)}
+#stages li.act{color:var(--tx);font-weight:600}
+#stages li.done{color:var(--ok)}
+.bar{height:10px;background:var(--bd);border-radius:99px;overflow:hidden;margin:12px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .25s}
+.bar.ind i{width:35%!important;animation:slide 1.2s linear infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+#stat{color:var(--mut);font-size:.9rem;min-height:1.4em}
+#log{max-height:160px;overflow:auto;font:12.5px/1.5 ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;margin-top:10px}
+label.chk{display:flex;gap:8px;align-items:flex-start;color:var(--tx);font-size:.95rem;margin:6px 0}
+#pkbar{margin:12px 0 6px}
+ul.n{margin:8px 0 0;padding-left:20px;color:var(--mut);font-size:.9rem}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+</head>
+<body>
+<main id="app">
+  <div id="fileWarn" hidden style="background:var(--warn);color:var(--warnt);border-radius:12px;padding:14px 16px;margin-bottom:16px;line-height:1.7"></div>
+  <h1>打工人文件翻譯器</h1>
+  <p class="sub">
+  手邊常備好工具，職場無敵打工人<BR>
+  支援 PDF、PPTX 上傳，可自選語系與輸出格式。所有處理皆在瀏覽器內完成，檔案不會上傳到伺服器。</p>
+  <p class="hint" id="mode" style="margin:-8px 0 16px"></p>
+
+  <div class="card">
+    <h2>① 選擇檔案</h2>
+    <div id="drop" tabindex="0">
+      <div>📄 點擊或拖曳檔案到此處（.pdf / .pptx）</div>
+      <div id="fname">尚未選擇檔案</div>
+    </div>
+    <input type="file" id="file" accept=".pdf,.pptx" hidden>
+  </div>
+
+  <div class="card">
+    <h2>② 翻譯設定</h2>
+    <div class="row">
+      <div><label for="src">來源語系</label><select id="src"></select></div>
+      <button id="swap" type="button" title="對調語系">⇄</button>
+      <div><label for="tgt">目標語系</label><select id="tgt"></select></div>
+    </div>
+    <div class="hint" id="hint"></div>
+    <div class="seg">
+      <span>輸出格式：</span>
+      <label class="opt"><input type="radio" name="fmt" value="pdf"> PDF</label>
+      <label class="opt"><input type="radio" name="fmt" value="pptx"> PPTX</label>
+    </div>
+    <div class="hint" id="fmthint"></div>
+  </div>
+
+  <div class="card" id="runcard">
+    <h2>③ 開始翻譯</h2>
+    <button id="go" disabled>開始翻譯</button>
+    <div id="warn">⚠️ 處理中，請勿關閉、重新整理或切換到其他分頁。模型下載完成後的「初始化」與最後的「產生檔案」可能各需 10～60 秒，畫面看似停滯屬正常現象。</div>
+    <div class="live"><div class="spin"></div><span id="phase">準備中…</span><span id="timer">00:00</span></div>
+    <ol id="stages"></ol>
+    <div class="bar" id="bar"><i id="pb"></i></div>
+    <div id="stat">待命</div>
+    <div id="log"></div>
+    <button id="dl" class="ok" hidden>下載翻譯後檔案</button>
+  </div>
+
+  <div class="card" id="pkgcard">
+    <h2>🔒 機密文件模式：下載離線套件</h2>
+    <div class="hint" style="margin:0 0 10px">將網頁、函式庫與翻譯模型打包成 ZIP。在本機啟動後，頁面的內容安全政策（CSP）只允許連線到本機，翻譯時完全不連網，適合處理機密文件。</div>
+    <label class="chk"><input type="checkbox" id="pk1" checked> 英文 ↔ 中文模型（opus-mt，體積較小，建議）</label>
+    <label class="chk"><input type="checkbox" id="pk2"> 多語模型 NLLB-200（日、韓、西、法、德；體積大、記憶體需求高）</label>
+    <button id="pkgo" type="button" style="margin-top:12px">建立並下載離線套件（.zip）</button>
+    <div class="bar" id="pkbar"><i id="pkpb"></i></div>
+    <div id="pkstat" class="hint"></div>
+  </div>
+
+  <div class="card">
+    <strong>使用說明與限制</strong>
+    <ul class="n">
+      <li>首次使用某語系組合需下載開源模型，之後由瀏覽器快取。</li>
+      <li>PPTX → PPTX：直接取代文字，版面與格式保留。</li>
+      <li>PDF → PDF：每頁重繪為圖片並覆蓋譯文，文字無法選取。</li>
+      <li>PDF → PPTX：每頁背景為圖片（原文已塗除），譯文為可編輯文字方塊。</li>
+      <li>PPTX → PDF：依形狀位置簡化重繪，不含圖片、圖表與背景色，僅供閱讀。</li>
+      <li>掃描檔（無文字層）無法翻譯；翻譯結果請人工校對。</li>
+	<li>本工具由打工人高嘉和以AI製作Dec 2026</li>
+    </ul>
+  </div>
+</main>
+
+<script type="module">
+const OFFLINE = false; // 離線套件會將此值改為 true
+const PAGE_HTML = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+const TF_URL = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js';
+const FILE_BLOCK = OFFLINE && location.protocol === 'file:';
+let pipeline, env;
+try { if (FILE_BLOCK) throw new Error('離線版不能以 file:// 直接開啟，請改用 start.bat 啟動'); ({ pipeline, env } = await import(TF_URL)); }
+catch (e) {
+  console.error(e); env = { backends: { onnx: { wasm: {} } } };
+  pipeline = async () => { throw new Error('無法載入 Transformers.js：' + (e.message || e)); };
+}
+if (OFFLINE) { env.allowRemoteModels = false; env.allowLocalModels = true; env.useBrowserCache = false; env.localModelPath = './models/'; env.backends.onnx.wasm.wasmPaths = './libs/'; }
+else env.allowLocalModels = false;
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const $ = id => document.getElementById(id);
+$('mode').textContent = OFFLINE ? '🔒 離線模式：頁面僅允許連線到本機，不會連到網際網路。' : '🌐 線上模式：僅允許連線到 CDN（函式庫）與 Hugging Face（模型）。處理機密文件請改用下方的離線套件。';
+if (OFFLINE) $('pkgcard').hidden = true;
+if (FILE_BLOCK) {
+  $('fileWarn').hidden = false;
+  $('fileWarn').innerHTML = '⚠️ <b>你是直接雙擊開啟 index.html（file://），離線版在這種方式下無法運作。</b><br>請關閉此頁，改用同資料夾中的啟動腳本：<br>• Windows：連點兩下 <b>start.bat</b><br>• macOS / Linux：終端機執行 <b>sh start.sh</b><br>啟動後瀏覽器會自動開啟 <b>http://localhost:8080/index.html</b>。';
+}
+const TITLE = document.title;
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+const S = 2, PPI = 72 * S; // PDF 以 2 倍縮放繪製：每英吋 144 px
+
+/* ---------- 語系設定 ---------- */
+const LATIN = /[A-Za-zÀ-ÿ]{2,}/, CJK = /[\u4e00-\u9fff]/;
+const LANGS = {
+  en:{name:'English',nllb:'eng_Latn',re:LATIN,pl:'en-US',font:'Arial'},
+  'zh-TW':{name:'繁體中文',nllb:'zho_Hant',re:CJK,pl:'zh-TW',font:'Microsoft JhengHei'},
+  'zh-CN':{name:'簡體中文',nllb:'zho_Hans',re:CJK,pl:'zh-CN',font:'Microsoft YaHei'},
+  ja:{name:'日本語',nllb:'jpn_Jpan',re:/[\u3040-\u30ff\u4e00-\u9fff]/,pl:'ja-JP',font:'Yu Gothic'},
+  ko:{name:'한국어',nllb:'kor_Hang',re:/[\uac00-\ud7af]/,pl:'ko-KR',font:'Malgun Gothic'},
+  es:{name:'Español',nllb:'spa_Latn',re:LATIN,pl:'es-ES',font:'Arial'},
+  fr:{name:'Français',nllb:'fra_Latn',re:LATIN,pl:'fr-FR',font:'Arial'},
+  de:{name:'Deutsch',nllb:'deu_Latn',re:LATIN,pl:'de-DE',font:'Arial'}
+};
+const isZh = x => x === 'zh-TW' || x === 'zh-CN';
+for (const id of ['src', 'tgt'])
+  $(id).innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('');
+$('src').value = 'en'; $('tgt').value = 'zh-TW';
+
+const toTW = OpenCC.Converter({ from: 'cn', to: 'twp' });
+const toCN = OpenCC.Converter({ from: 'tw', to: 'cn' });
+
+/* ---------- 狀態 / UI ---------- */
+let file = null, outBlob = null, outName = '', running = false, t0 = 0, timerId = 0, wake = null;
+const pipes = new Map(), cache = new Map(), modelFiles = new Map();
+let pkgBusy = false;
+const STAGES = ['載入翻譯模型', '翻譯文件內容', '產生輸出檔案'];
+
+const log = m => { const l = $('log'); l.textContent += m + '\n'; l.scrollTop = l.scrollHeight; };
+function bar(p, text) {
+  $('bar').classList.remove('ind');
+  $('pb').style.width = Math.round(p * 100) + '%';
+  if (text) $('stat').textContent = text;
+  if (running) document.title = `(${Math.round(p * 100)}%) 處理中… ${TITLE}`;
+}
+function indeterminate(text) {
+  $('bar').classList.add('ind'); $('stat').textContent = text;
+  if (running) document.title = `⏳ 處理中… ${TITLE}`;
+}
+function stage(i, phase) {
+  $('stages').innerHTML = STAGES.map((s, j) =>
+    `<li class="${j < i ? 'done' : j === i ? 'act' : ''}">${j < i ? '✔' : j === i ? '▶' : '○'} ${s}</li>`).join('');
+  if (phase) $('phase').textContent = phase;
+}
+const fmtT = s => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+async function setRunning(on) {
+  running = on;
+  $('app').classList.toggle('running', on);
+  for (const id of ['go', 'src', 'tgt', 'swap']) $(id).disabled = on;
+  document.querySelectorAll('input[name=fmt]').forEach(r => r.disabled = on);
+  if (on) {
+    t0 = Date.now(); $('timer').textContent = '00:00';
+    timerId = setInterval(() => $('timer').textContent = fmtT(Math.floor((Date.now() - t0) / 1000)), 1000);
+    try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+  } else {
+    clearInterval(timerId); document.title = TITLE;
+    try { await wake?.release(); } catch {} wake = null;
+    $('go').disabled = !file;
+  }
+}
+addEventListener('beforeunload', e => { if (running || pkgBusy) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------- 選單互動 ---------- */
+function hint() {
+  const s = $('src').value, t = $('tgt').value;
+  let h;
+  if (s === t) h = '⚠️ 來源與目標語系相同，請重新選擇。';
+  else if (isZh(s) && isZh(t)) h = '僅進行簡繁轉換（OpenCC），不需下載翻譯模型。';
+  else if ((s === 'en' && isZh(t)) || (isZh(s) && t === 'en')) h = '使用 opus-mt 模型（體積較小，首次下載後會快取）。';
+  else h = '使用 NLLB-200 多語模型（體積較大，約數百 MB，首次下載與初始化較久）。';
+  $('hint').textContent = h;
+}
+function fmtHint() {
+  const f = document.querySelector('input[name=fmt]:checked').value;
+  const inp = file ? (/\.pdf$/i.test(file.name) ? 'pdf' : 'pptx') : null;
+  $('fmthint').textContent = !inp ? '' :
+    inp === 'pdf' && f === 'pdf' ? 'PDF → PDF：頁面為圖片，文字無法選取。' :
+    inp === 'pdf' && f === 'pptx' ? 'PDF → PPTX：背景為圖片，譯文為可編輯文字方塊。' :
+    inp === 'pptx' && f === 'pptx' ? 'PPTX → PPTX：版面與格式保留（保真度最高）。' :
+    'PPTX → PDF：簡化重繪，不含圖片、圖表與背景色。';
+}
+$('src').onchange = $('tgt').onchange = hint;
+$('swap').onclick = () => { const a = $('src').value; $('src').value = $('tgt').value; $('tgt').value = a; hint(); };
+document.querySelectorAll('input[name=fmt]').forEach(r => r.onchange = fmtHint);
+document.querySelector('input[name=fmt][value=pdf]').checked = true;
+hint();
+
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+drop.onkeydown = e => { if (e.key === 'Enter') $('file').click(); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); };
+drop.ondragleave = () => drop.classList.remove('on');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); pick(e.dataTransfer.files[0]); };
+$('file').onchange = e => pick(e.target.files[0]);
+function pick(f) {
+  if (!f || running) return;
+  if (!/\.(pdf|pptx)$/i.test(f.name)) { alert('僅支援 PDF 或 PPTX'); return; }
+  file = f; $('fname').textContent = f.name; $('go').disabled = false;
+  document.querySelector(`input[name=fmt][value=${/\.pdf$/i.test(f.name) ? 'pdf' : 'pptx'}]`).checked = true;
+  $('dl').hidden = true; $('log').textContent = ''; $('stages').innerHTML = ''; bar(0, '待命'); fmtHint();
+}
+
+/* ---------- 翻譯引擎 ---------- */
+const MAINUI = { bar: (p, t) => bar(p, t), ind: t => { $('phase').textContent = '模型下載完成，正在初始化…'; indeterminate(t); } };
+async function loadPipe(model, ui = MAINUI) {
+  if (pipes.has(model)) return pipes.get(model);
+  const init = new Set(), done = new Set(), files = {};
+  const p = await pipeline('translation', model, {
+    progress_callback: e => {
+      if (e.status === 'initiate') init.add(e.file);
+      if (e.status === 'progress') {
+        files[e.file] = e;
+        const L = Object.values(files).reduce((a, x) => a + (x.loaded || 0), 0);
+        const T = Object.values(files).reduce((a, x) => a + (x.total || 0), 0);
+        ui.bar(T ? L / T : 0, `下載模型 ${(L / 1048576).toFixed(0)} / ${(T / 1048576).toFixed(0)} MB`);
+      }
+      if (e.status === 'done') {
+        done.add(e.file);
+        if (init.size && done.size >= init.size) {
+          ui.ind('正在初始化模型（約 10～60 秒，請耐心等候，勿關閉分頁）');
+        }
+      }
+    }
+  });
+  pipes.set(model, p); modelFiles.set(model, [...init]); return p;
+}
+async function buildEngine(src, tgt) {
+  if (isZh(src) && isZh(tgt)) return async t => src === 'zh-TW' ? toCN(t) : toTW(t);
+  if (src === 'en' && isZh(tgt)) {
+    const m = await loadPipe('Xenova/opus-mt-en-zh');
+    return async t => { const z = (await m(t, { max_length: 512 }))[0].translation_text; return tgt === 'zh-TW' ? toTW(z) : z; };
+  }
+  if (isZh(src) && tgt === 'en') {
+    const m = await loadPipe('Xenova/opus-mt-zh-en');
+    return async t => (await m(src === 'zh-TW' ? toCN(t) : t, { max_length: 512 }))[0].translation_text;
+  }
+  const m = await loadPipe('Xenova/nllb-200-distilled-600M');
+  return async t => (await m(t, { src_lang: LANGS[src].nllb, tgt_lang: LANGS[tgt].nllb, max_length: 512 }))[0].translation_text;
+}
+let SRC, TGT, engine;
+async function T(text) {
+  const k = text.replace(/\s+/g, ' ').trim();
+  if (!SRC.re.test(k)) return text;
+  if (cache.has(k)) return cache.get(k);
+  const z = clean(await engine(k)); cache.set(k, z);
+  await new Promise(r => setTimeout(r));
+  return z;
+}
+
+/* ---------- 文字排版 ---------- */
+const meas = document.createElement('canvas').getContext('2d');
+const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei","Microsoft YaHei","Noto Sans SC","Yu Gothic","Hiragino Sans","Malgun Gothic",Arial,sans-serif';
+const TOK = /[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]|[^\s\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]+\s*|\s+/g;
+function wrap(ctx, text, w) {
+  const out = [];
+  for (const para of text.split('\n')) {
+    let line = '';
+    for (const tk of para.match(TOK) || ['']) {
+      if (ctx.measureText((line + tk).trimEnd()).width > w && line.trim()) { out.push(line.trimEnd()); line = tk.trimStart(); }
+      else line += tk;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+function fit(k) {
+  let fs = Number.isFinite(k.fs0) ? k.fs0 : 16, lines, guard = 0;
+  if (!Number.isFinite(k.h) || k.h <= 0) k.h = fs * 2;
+  for (;;) {
+    meas.font = `${fs}px ${FONT}`; lines = wrap(meas, k.text, k.w);
+    if (lines.length * fs * 1.25 <= k.h || fs <= 8 || ++guard > 80) break; fs -= 1;
+  }
+  k.fs = fs; k.lines = lines;
+}
+function drawBlocks(ctx, blocks) {
+  ctx.textBaseline = 'alphabetic';
+  for (const k of blocks) {
+    ctx.font = `${k.fs}px ${FONT}`; ctx.fillStyle = k.color;
+    k.lines.forEach((t, i) => ctx.fillText(t, k.x0, k.top + k.fs + i * k.fs * 1.25));
+  }
+}
+
+/* ---------- 工具：清除 XML 不允許的字元、動態載入函式庫 ---------- */
+const clean = s => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+  .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+function loadScript(u) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = u; s.onload = res; s.onerror = () => rej(new Error('載入失敗：' + u)); document.head.appendChild(s); }); }
+async function ensurePptx() {
+  if (window.PptxGenJS) return;
+  const errs = [];
+  for (const u of ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js']) {
+    try { await loadScript(u); if (window.PptxGenJS) return; } catch (e) { errs.push(e.message); }
+  }
+  throw new Error('無法載入 PptxGenJS 函式庫（' + errs.join('；') + '）。請檢查網路、廣告阻擋器或防火牆。');
+}
+
+/* ---------- 輸出端 (sink) ---------- */
+async function pdfSink() {
+  const doc = await PDFLib.PDFDocument.create();
+  return {
+    async add(p) {
+      let cv = p.bg;
+      if (!cv) { cv = document.createElement('canvas'); cv.width = p.w; cv.height = p.h;
+        const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, p.w, p.h); }
+      drawBlocks(cv.getContext('2d'), p.blocks);
+      const jpg = await doc.embedJpg(cv.toDataURL('image/jpeg', 0.9));
+      const pg = doc.addPage([p.w / S, p.h / S]);
+      pg.drawImage(jpg, { x: 0, y: 0, width: p.w / S, height: p.h / S });
+      cv.width = cv.height = 0;
+    },
+    async finish() { return new Blob([await doc.save()], { type: 'application/pdf' }); }
+  };
+}
+async function pptxSink() {
+  await ensurePptx();
+  const pres = new PptxGenJS(); let LW = 0;
+  return {
+    async add(p) {
+      if (!LW) { LW = p.w / PPI; pres.defineLayout({ name: 'L', width: LW, height: p.h / PPI }); pres.layout = 'L'; }
+      const sc = LW / (p.w / PPI), sl = pres.addSlide();
+      if (p.bg) { sl.addImage({ data: p.bg.toDataURL('image/jpeg', 0.85), x: 0, y: 0, w: p.w / PPI * sc, h: p.h / PPI * sc }); p.bg.width = p.bg.height = 0; }
+      for (const k of p.blocks)
+        sl.addText(clean(k.text), { x: k.x0 / PPI * sc, y: k.top / PPI * sc, w: k.w / PPI * sc, h: k.h / PPI * sc,
+          fontSize: Math.max(6, k.fs / S * sc), fontFace: TGT.font, color: k.color.replace('#', ''),
+          valign: 'top', margin: 0, wrap: true });
+    },
+    async finish() { return pres.write({ outputType: 'blob' }); }
+  };
+}
+
+/* ---------- PDF 輸入 ---------- */
+function buildBlocks(items) {
+  items.sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows = [];
+  for (const it of items) {
+    const r = rows.find(r => Math.abs(r.y - it.y) < Math.max(r.h, it.h) * 0.4);
+    r ? r.items.push(it) : rows.push({ y: it.y, h: it.h, items: [it] });
+  }
+  const lines = [];
+  for (const r of rows) {
+    r.items.sort((a, b) => a.x - b.x);
+    let cur = null;
+    for (const it of r.items) {
+      if (cur && it.x - cur.x1 < it.h * 2) {
+        cur.text += (it.x - cur.x1 > it.h * 0.2 && !/\s$/.test(cur.text) ? ' ' : '') + it.s;
+        cur.x1 = Math.max(cur.x1, it.x + it.w);
+      } else { cur = { x0: it.x, x1: it.x + it.w, y: r.y, h: it.h, text: it.s }; lines.push(cur); }
+    }
+  }
+  lines.sort((a, b) => a.x0 - b.x0 || a.y - b.y);
+  const blocks = [];
+  for (const l of lines) {
+    const b = blocks.find(b => { const L = b.lines[b.lines.length - 1];
+      return l.y > L.y && l.y - L.y < L.h * 1.8 && Math.abs(l.x0 - L.x0) < L.h * 1.5 && Math.abs(l.h - L.h) < L.h * 0.25; });
+    b ? b.lines.push(l) : blocks.push({ lines: [l] });
+  }
+  return blocks.map(b => { const L = b.lines;
+    return { x0: Math.min(...L.map(l => l.x0)), x1: Math.max(...L.map(l => l.x1)),
+      top: L[0].y - L[0].h, bottom: L[L.length - 1].y + L[0].h * 0.28, h: L[0].h, text: L.map(l => l.text).join(' ') }; });
+}
+async function pdfToPages(buf, sink) {
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n), vp = page.getViewport({ scale: S });
+    const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(i => i.str && i.str.trim()).map(i => {
+      const t = pdfjsLib.Util.transform(vp.transform, i.transform);
+      return { s: clean(i.str).replace(/[\u2E80-\u2EFF\u2F00-\u2FDF\uF900-\uFAFF]/g, c => c.normalize('NFKC')), x: t[4], y: t[5], h: Math.hypot(t[2], t[3]) || 10, w: i.width * S }; });
+    const blocks = buildBlocks(items).filter(k => SRC.re.test(k.text)), out = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const k = blocks[i], z = await T(k.text);
+      const px = ctx.getImageData(Math.max(0, Math.floor(k.x0 - 3)), Math.max(0, Math.floor(k.top + k.h * 0.5)), 1, 1).data;
+      ctx.fillStyle = `rgb(${px[0]},${px[1]},${px[2]})`;
+      ctx.fillRect(k.x0 - 2, k.top - 1, k.x1 - k.x0 + 4, k.bottom - k.top + 2);
+      const lum = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
+      const b = { x0: k.x0, top: k.top, w: Math.max(k.x1 - k.x0, k.h * 4), h: k.bottom - k.top + k.h * 0.6,
+        fs0: Math.min(k.h * 0.95, 60), text: z, color: lum < 128 ? '#ffffff' : '#111111' };
+      fit(b); out.push(b);
+      bar((n - 1 + (i + 1) / blocks.length) / pdf.numPages, `第 ${n} / ${pdf.numPages} 頁：已翻譯 ${i + 1} / ${blocks.length} 個段落`);
+    }
+    await sink.add({ w: vp.width, h: vp.height, bg: cv, blocks: out });
+    log(`✔ 第 ${n} 頁（${out.length} 個文字區塊）`);
+  }
+}
+
+/* ---------- PPTX 輸入 ---------- */
+const parse = s => new DOMParser().parseFromString(s, 'application/xml');
+async function translatePptx(zip) {
+  const names = Object.keys(zip.files).filter(n => /^ppt\/(slides\/slide|notesSlides\/notesSlide)\d+\.xml$/.test(n));
+  if (!names.length) throw new Error('找不到投影片內容');
+  for (let i = 0; i < names.length; i++) {
+    const n = names[i], doc = parse(await zip.file(n).async('string'));
+    for (const p of doc.getElementsByTagNameNS(A, 'p')) {
+      const ts = [...p.getElementsByTagNameNS(A, 't')];
+      if (!ts.length) continue;
+      const src = ts.map(t => t.textContent).join('');
+      if (!SRC.re.test(src)) continue;
+      ts[0].textContent = await T(src);
+      for (let j = 1; j < ts.length; j++) ts[j].textContent = '';
+      for (const r of p.getElementsByTagNameNS(A, 'r')) {
+        let pr = [...r.children].find(c => c.localName === 'rPr');
+        if (!pr) { pr = doc.createElementNS(A, 'a:rPr'); r.insertBefore(pr, r.firstChild); }
+        pr.setAttribute('lang', TGT.pl); pr.setAttribute('altLang', SRC.pl);
+      }
+    }
+    zip.file(n, new XMLSerializer().serializeToString(doc));
+    bar((i + 1) / names.length, `翻譯投影片 ${i + 1} / ${names.length}`); log(`✔ ${n}`);
+  }
+}
+async function pptxToPages(zip, sink) {
+  const sz = parse(await zip.file('ppt/presentation.xml').async('string')).getElementsByTagNameNS(P, 'sldSz')[0];
+  const W = (+sz?.getAttribute('cx') || 12192000) / 6350, H = (+sz?.getAttribute('cy') || 6858000) / 6350;
+  const names = Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))
+    .sort((a, b) => parseInt(a.match(/(\d+)\.xml/)[1]) - parseInt(b.match(/(\d+)\.xml/)[1]));
+  for (let i = 0; i < names.length; i++) {
+    const doc = parse(await zip.file(names[i]).async('string')), blocks = [];
+    let stackY = H * 0.05;
+    const els = [...doc.getElementsByTagNameNS(P, 'sp'), ...doc.getElementsByTagNameNS(P, 'graphicFrame')];
+    for (const el of els) {
+      const paras = [...el.getElementsByTagNameNS(A, 'p')]
+        .map(p => [...p.getElementsByTagNameNS(A, 't')].map(t => t.textContent).join('')).filter(s => s.trim());
+      if (!paras.length) continue;
+      const xf = [...el.getElementsByTagName('*')].find(e => e.localName === 'xfrm');
+      const off = xf && [...xf.children].find(c => c.localName === 'off'), ext = xf && [...xf.children].find(c => c.localName === 'ext');
+      const rp = el.getElementsByTagNameNS(A, 'rPr')[0];
+      const b = { text: paras.join('\n'), fs0: (+rp?.getAttribute('sz') || 1800) / 100 * S,
+        color: '#' + (rp?.getElementsByTagNameNS(A, 'srgbClr')[0]?.getAttribute('val') || '111111') };
+      if (off && ext) { b.x0 = +off.getAttribute('x') / 6350; b.top = +off.getAttribute('y') / 6350; b.w = +ext.getAttribute('cx') / 6350; b.h = +ext.getAttribute('cy') / 6350; }
+      else { b.x0 = W * 0.05; b.top = stackY; b.w = W * 0.9; b.h = H * 0.14; stackY += H * 0.15; }
+      fit(b); blocks.push(b);
+    }
+    await sink.add({ w: W, h: H, bg: null, blocks });
+    bar((i + 1) / names.length, `重繪投影片 ${i + 1} / ${names.length}`);
+  }
+}
+
+/* ---------- 離線套件 ---------- */
+const JSD = 'https://cdn.jsdelivr.net/npm/', CJS = 'https://cdnjs.cloudflare.com/ajax/libs/';
+const LIBS = [
+  [CJS + 'pdf.js/3.11.174/pdf.min.js', 'pdf.min.js'],
+  [CJS + 'pdf.js/3.11.174/pdf.worker.min.js', 'pdf.worker.min.js'],
+  [CJS + 'pdf-lib/1.17.1/pdf-lib.min.js', 'pdf-lib.min.js'],
+  [CJS + 'jszip/3.10.1/jszip.min.js', 'jszip.min.js'],
+  [JSD + 'pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'pptxgen.bundle.js'],
+  [CJS + 'pptxgenjs/3.12.0/pptxgen.bundle.js', 'pptxgen.bundle.js'],
+  [JSD + 'opencc-js@1.0.5/dist/umd/full.js', 'opencc-full.js'],
+  [TF_URL, 'transformers.min.js'],
+  ...['ort-wasm.wasm', 'ort-wasm-simd.wasm', 'ort-wasm-threaded.wasm', 'ort-wasm-simd-threaded.wasm']
+    .map(f => [JSD + '@xenova/transformers@2.17.2/dist/' + f, f])
+];
+const OFFLINE_CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'";
+const START_PS1 = String.raw`$port = 8080
+$root = $PSScriptRoot
+$mime = @{ '.html'='text/html; charset=utf-8'; '.js'='text/javascript'; '.json'='application/json'; '.wasm'='application/wasm'; '.onnx'='application/octet-stream'; '.css'='text/css' }
+$l = New-Object System.Net.HttpListener
+$l.Prefixes.Add("http://localhost:$port/")
+try { $l.Start() } catch { Write-Host "Cannot start the server on port $port. Close other programs that use it and try again."; pause; exit }
+Start-Process "http://localhost:$port/index.html"
+Write-Host "Server running at http://localhost:$port/ (this computer only). Close this window to stop."
+while ($l.IsListening) {
+  $c = $l.GetContext()
+  try {
+    $rel = [Uri]::UnescapeDataString($c.Request.Url.AbsolutePath.TrimStart('/'))
+    if ($rel -eq '') { $rel = 'index.html' }
+    $f = [IO.Path]::GetFullPath((Join-Path $root $rel))
+    if ($f.StartsWith($root) -and (Test-Path $f -PathType Leaf)) {
+      $b = [IO.File]::ReadAllBytes($f)
+      $e = [IO.Path]::GetExtension($f).ToLower()
+      if ($mime.ContainsKey($e)) { $c.Response.ContentType = $mime[$e] } else { $c.Response.ContentType = 'application/octet-stream' }
+      $c.Response.ContentLength64 = $b.Length
+      $c.Response.OutputStream.Write($b, 0, $b.Length)
+    } else { $c.Response.StatusCode = 404 }
+  } catch { $c.Response.StatusCode = 500 }
+  try { $c.Response.Close() } catch {}
+}
+`;
+const START_BAT = '@echo off\nchcp 65001 >nul\npowershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start.ps1"\npause\n';
+const START_SH = '#!/bin/sh\ncd "$(dirname "$0")"\necho "http://localhost:8080/index.html  (Ctrl+C to stop)"\n(sleep 1; (open http://localhost:8080/index.html || xdg-open http://localhost:8080/index.html) >/dev/null 2>&1) &\npython3 -m http.server 8080 --bind 127.0.0.1\n';
+const README = `【離線機密文件翻譯套件】
+
+使用方式
+1. 解壓縮整個 ZIP（不要直接在壓縮檔內執行）。
+2. Windows：連點兩下 start.bat。
+   macOS / Linux：在終端機執行 sh start.sh（需有 python3）。
+3. 瀏覽器會自動開啟 http://localhost:8080/index.html 。
+   請勿直接雙擊 index.html：以 file:// 開啟時，瀏覽器會封鎖模組與本機檔案讀取。
+4. 使用完畢關閉啟動視窗即可停止伺服器。
+
+安全說明
+- 啟動腳本只監聽本機（localhost / 127.0.0.1），區域網路中的其他裝置連不到。
+- index.html 內的內容安全政策（CSP）只允許連線到本機，翻譯過程不會連到網際網路。
+- 建議在瀏覽器開發者工具的 Network 分頁自行確認：所有請求都應為 localhost。
+- 處理完畢後，請刪除輸出檔與不再需要的套件。
+- 若要放到公司內網伺服器，請使用 HTTPS 或僅限內網存取，並確認 .wasm 的 MIME 類型為 application/wasm。
+`;
+
+async function getPageHtml() {
+  if (/^https?:$/.test(location.protocol)) {
+    try { const r = await fetch(location.href, { cache: 'no-store' }); if (r.ok) return await r.text(); } catch {}
+  }
+  return PAGE_HTML;
+}
+async function buildPackage() {
+  const want = [];
+  if ($('pk1').checked) want.push('Xenova/opus-mt-en-zh', 'Xenova/opus-mt-zh-en');
+  if ($('pk2').checked) want.push('Xenova/nllb-200-distilled-600M');
+  const st = (t, p) => { $('pkstat').textContent = t; $('pkbar').classList.toggle('ind', p == null); if (p != null) $('pkpb').style.width = Math.round(p * 100) + '%'; };
+  const ui = { bar: (p, t) => st(t, p), ind: t => st(t) };
+  pkgBusy = true; $('pkgo').disabled = true;
+  try {
+    const zip = new JSZip();
+    st('取得網頁原始碼…');
+    let html = await getPageHtml();
+    html = html.replace('const OFFLINE = ' + 'false;', 'const OFFLINE = ' + 'true;')
+      .replace(/(<meta http-equiv="Content-Security-Policy" id="csp" content=")[^"]*(")/, (m, a, b) => a + OFFLINE_CSP + b);
+    for (const [u, f] of LIBS) if (!f.endsWith('.wasm')) html = html.split(u).join('./libs/' + f);
+    if (!html.includes('const OFFLINE = ' + 'true;') || !html.includes(OFFLINE_CSP)) throw new Error('無法改寫網頁為離線版本');
+    zip.file('index.html', html);
+    const seen = new Set(); let i = 0;
+    const libs = LIBS.filter(([, f]) => !seen.has(f) && seen.add(f));
+    for (const [u, f] of libs) {
+      st(`下載函式庫 ${f}（${++i} / ${libs.length}）…`, i / libs.length);
+      const r = await fetch(u);
+      if (!r.ok) throw new Error(`下載失敗：${f}（HTTP ${r.status}）`);
+      zip.file('libs/' + f, await r.arrayBuffer());
+    }
+    for (const m of want) {
+      st(`下載模型 ${m}（首次可能需數分鐘）…`, 0); await loadPipe(m, ui);
+      const files = modelFiles.get(m) || []; let n = 0, got = 0;
+      for (const f of files) {
+        st(`打包 ${m}/${f}（${++n} / ${files.length}）`, n / files.length);
+        const r = await fetch(`https://huggingface.co/${m}/resolve/main/${f}`);
+        if (r.ok) { zip.file(`models/${m}/${f}`, await r.arrayBuffer()); got++; }
+      }
+      if (!got) throw new Error('未能取得模型檔案：' + m);
+    }
+    zip.file('start.bat', START_BAT.replace(/\n/g, '\r\n'));
+    zip.file('start.ps1', START_PS1.replace(/\n/g, '\r\n'));
+    zip.file('start.sh', START_SH, { unixPermissions: 0o755 });
+    zip.file('README.txt', README);
+    st('正在壓縮封裝（檔案較大時需數十秒，請勿關閉分頁）…');
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE', streamFiles: true, platform: 'UNIX' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'doc-translator-offline.zip'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    st(`✅ 完成（${(blob.size / 1048576).toFixed(0)} MB）。解壓後執行 start.bat（Windows）或 start.sh（macOS/Linux）。`, 1);
+  } catch (e) { console.error(e); st('❌ 建立失敗：' + (e.message || e), 0); }
+  pkgBusy = false; $('pkgo').disabled = false;
+}
+$('pkgo').onclick = buildPackage;
+
+/* ---------- 主流程 ---------- */
+$('go').onclick = async () => {
+  const s = $('src').value, t = $('tgt').value, fmt = document.querySelector('input[name=fmt]:checked').value;
+  if (FILE_BLOCK) { alert('請改用 start.bat（或 start.sh）啟動，並從 http://localhost:8080/index.html 開啟。'); return; }
+  if (!file) return;
+  if (s === t) { alert('來源與目標語系相同，請重新選擇'); return; }
+  const miss = [['pdfjsLib', 'pdf.js'], ['PDFLib', 'pdf-lib'], ['JSZip', 'JSZip'], ['OpenCC', 'OpenCC']].filter(([n]) => !window[n]).map(x => x[1]);
+  if (miss.length) { alert('以下函式庫尚未載入：' + miss.join('、') + '\n請確認網路連線後重新整理頁面。'); return; }
+  SRC = LANGS[s]; TGT = LANGS[t]; cache.clear();
+  $('dl').hidden = true; $('log').textContent = '';
+  await setRunning(true);
+  try {
+    stage(0, '載入翻譯模型…'); indeterminate('正在準備翻譯引擎…');
+    engine = await buildEngine(s, t);
+    const buf = await file.arrayBuffer(), inPdf = /\.pdf$/i.test(file.name);
+    stage(1, '翻譯文件內容…'); bar(0, '開始翻譯…');
+    if (inPdf) {
+      const sink = fmt === 'pdf' ? await pdfSink() : await pptxSink();
+      await pdfToPages(buf, sink);
+      stage(2, '產生輸出檔案…'); indeterminate('正在封裝檔案（可能需數十秒，請勿關閉分頁）');
+      outBlob = await sink.finish();
+    } else {
+      const zip = await JSZip.loadAsync(buf);
+      await translatePptx(zip);
+      stage(2, '產生輸出檔案…'); indeterminate('正在封裝檔案（可能需數十秒，請勿關閉分頁）');
+      if (fmt === 'pptx') outBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE',
+        mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+      else { const sink = await pdfSink(); await pptxToPages(zip, sink); indeterminate('正在封裝 PDF…'); outBlob = await sink.finish(); }
+    }
+    outName = file.name.replace(/\.(pdf|pptx)$/i, '') + `_${t}.${fmt}`;
+    stage(3, '完成'); bar(1, '✅ 完成！請點擊下方按鈕下載'); $('dl').hidden = false;
+    document.title = '✅ 完成 ' + TITLE;
+  } catch (e) {
+    console.error(e); bar(0, '❌ 發生錯誤'); log('✖ ' + (e.message || e) + '\n' + String(e.stack || '').split('\n').slice(0, 4).join('\n')); document.title = TITLE;
+  }
+  const keep = document.title; await setRunning(false); if (!$('dl').hidden) document.title = keep;
+};
+$('dl').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(outBlob); a.download = outName; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+</script>
+</body>
+</html>
